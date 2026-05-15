@@ -1548,27 +1548,40 @@ function showReveal() {
   let correctLabel = '';
 
   if (isEstimate) {
-    // Find closest player(s)
-    const correct = q.correct;
-    const guesses = quizPlayers.map(name => ({
-      name,
-      val: typeof quizRoundAnswers[name] === 'number' ? quizRoundAnswers[name] : NaN,
-      diff: Math.abs((typeof quizRoundAnswers[name] === 'number' ? quizRoundAnswers[name] : Infinity) - correct)
-    }));
-    const minDiff = Math.min(...guesses.map(g => g.diff));
-    // Award point to closest (ties → everyone at minDiff gets a point)
-    const winners = guesses.filter(g => g.diff === minDiff);
-    winners.forEach(g => { quizScores[g.name]++; });
+    const correct = +q.correct;
 
-    // Sort by closeness for display
+    // Build guess list – only count as valid if it's a real finite number
+    const guesses = quizPlayers.map(name => {
+      const raw = quizRoundAnswers[name];
+      const numVal = (raw !== undefined && raw !== null && isFinite(+raw)) ? +raw : null;
+      return {
+        name,
+        val: numVal,
+        diff: numVal !== null ? Math.abs(numVal - correct) : Infinity
+      };
+    });
+
+    // Sort ascending: index 0 = closest to correct answer
     guesses.sort((a, b) => a.diff - b.diff);
+
+    // minDiff is now simply guesses[0].diff
+    const minDiff = guesses[0]?.diff ?? Infinity;
+
+    // Award point to whoever is closest (ties both get a point)
+    guesses.forEach(g => {
+      if (g.diff <= minDiff && minDiff < Infinity) quizScores[g.name]++;
+    });
+
     rowsHtml = guesses.map((g, i) => {
-      const isWinner = g.diff === minDiff;
-      const diffStr = isNaN(g.val) ? '–' : (g.diff === 0 ? 'Genau richtig! 🎯' : `Daneben um ${g.diff} ${q.unit}`);
+      const isWinner = g.diff <= minDiff && minDiff < Infinity;
+      const diffStr = g.val === null ? '–'
+        : g.diff === 0 ? 'Genau richtig! 🎯'
+        : `Daneben um ${g.diff} ${q.unit}`;
+      const icon = isWinner ? '🎯' : i === 1 ? '🥈' : '❌';
       return `<div class="reveal-answer-row ${isWinner ? 'correct-pick' : 'wrong-pick'}">
-        <div class="reveal-icon">${isWinner ? '🎯' : i === 1 ? '🥈' : '❌'}</div>
+        <div class="reveal-icon">${icon}</div>
         <div class="reveal-player-name">${g.name}</div>
-        <div class="reveal-answer-text">${isNaN(g.val) ? '–' : g.val + ' ' + q.unit} <span style="font-size:0.8rem;color:var(--muted)">${diffStr}</span></div>
+        <div class="reveal-answer-text">${g.val !== null ? g.val + ' ' + q.unit : '–'} <span style="font-size:0.8rem;color:var(--muted)">${diffStr}</span></div>
         ${isWinner ? '<div class="reveal-pts">+1 Punkt</div>' : ''}
       </div>`;
     }).join('');
