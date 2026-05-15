@@ -231,6 +231,38 @@
   .trend-positive { color: var(--accent3); }
   .trend-negative { color: var(--accent); }
 
+  /* ── Attendance ── */
+  .attend-table { width: 100%; border-collapse: collapse; font-size: 0.87rem; }
+  .attend-table th { text-align: left; padding: 8px 10px; background: var(--bg); color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.4px; }
+  .attend-table td { padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .attend-table tr:last-child td { border-bottom: none; }
+  .attend-pct-bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; min-width: 80px; }
+  .attend-pct-fill { height: 100%; border-radius: 4px; background: var(--accent2); }
+  .attend-pct-fill.high { background: #2ecc71; }
+  .attend-pct-fill.mid  { background: #f39c12; }
+  .attend-pct-fill.low  { background: var(--accent); }
+  .pct-label { font-weight: 700; font-size: 0.88rem; min-width: 40px; }
+  .streak-badge {
+    display: inline-block; padding: 2px 8px; border-radius: 10px;
+    font-size: 0.72rem; font-weight: 700;
+  }
+  .streak-fire { background: #fff3cd; color: #856404; }
+  .streak-none { background: var(--bg); color: var(--muted); }
+
+  /* Heatmap */
+  .heatmap-wrap { overflow-x: auto; }
+  .heatmap { border-collapse: collapse; font-size: 0.8rem; min-width: 100%; }
+  .heatmap th { padding: 5px 8px; color: var(--muted); font-weight: 600; font-size: 0.72rem; white-space: nowrap; }
+  .heatmap th.pname { text-align: left; min-width: 90px; }
+  .heatmap td { padding: 4px 6px; text-align: center; }
+  .heatmap td.pname { text-align: left; font-weight: 600; color: var(--primary); padding-right: 12px; }
+  .hm-cell {
+    width: 32px; height: 28px; border-radius: 6px; display: inline-flex;
+    align-items: center; justify-content: center; font-size: 0.8rem;
+  }
+  .hm-yes { background: #d5f5e3; color: #1a7a40; }
+  .hm-no  { background: #fdecea; color: #c0392b; }
+
   /* ── Quiz Button ── */
   .quiz-launch { text-align: center; margin: 28px 0 8px; }
   .btn-quiz {
@@ -463,7 +495,44 @@
     </div>
   </div>
 
-  <!-- Row 4: Fun facts -->
+  <!-- Row 4: Attendance -->
+  <div class="grid2" id="attendanceRow">
+    <div class="card">
+      <h3>📅 Anwesenheits-Übersicht</h3>
+      <table class="attend-table" id="attendTable">
+        <thead><tr><th>Spieler</th><th>Da</th><th>Quote</th><th></th><th>Streak</th></tr></thead>
+        <tbody id="attendBody"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h3>📊 Anwesenheitsquote</h3>
+      <canvas id="chartAttend"></canvas>
+    </div>
+  </div>
+
+  <!-- Row 5: Heatmap -->
+  <div class="card" style="margin-bottom:20px">
+    <h3>🗓️ Wer war wann dabei?</h3>
+    <div class="heatmap-wrap">
+      <table class="heatmap" id="heatmapTable"></table>
+    </div>
+  </div>
+
+  <!-- Row 6: Pumpen Breakdown -->
+  <div class="card" style="margin-bottom:20px">
+    <h3>🎳 Pumpen pro Spieltag (nur Anwesende)</h3>
+    <div id="pumpenSection">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px" id="pumpenGrid">
+        <canvas id="chartPumpen" style="max-height:260px"></canvas>
+        <div style="overflow-x:auto"><table class="attend-table" id="pumpenTable">
+          <thead><tr><th>Spieler</th><th>Pumpen total</th><th>Spieltage da</th><th>Ø pro Abend</th><th></th></tr></thead>
+          <tbody id="pumpenBody"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Row 7: Fun facts -->
   <div class="card">
     <h3>🎲 Interessante Fakten</h3>
     <div class="fun-facts" id="funFacts"></div>
@@ -823,7 +892,204 @@ function render() {
       <div class="text">${f.t}</div>
     </div>`).join('');
 
+  renderAttendance();
+  renderPumpen();
+
   document.getElementById('dashboard').style.display = 'block';
+}
+
+// ═══════════════════════════════════════════════════════
+// ATTENDANCE
+// ═══════════════════════════════════════════════════════
+function renderAttendance() {
+  const total = sessions.length;
+  if (total === 0) return;
+
+  // Build attendance map: { playerName: { present: N, sessions: [{ date, present }] } }
+  const attendMap = {};
+  sessions.forEach(s => {
+    s.zusammenfassung.forEach(p => {
+      if (!attendMap[p.name]) attendMap[p.name] = { present: 0, history: [] };
+      attendMap[p.name].history.push({ date: s.date, present: p.anwesend });
+      if (p.anwesend) attendMap[p.name].present++;
+    });
+  });
+
+  // Compute streak (consecutive present sessions from the most recent)
+  function currentStreak(history) {
+    let streak = 0;
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].present) streak++;
+      else break;
+    }
+    return streak;
+  }
+
+  const players = Object.entries(attendMap)
+    .map(([name, d]) => ({
+      name,
+      present: d.present,
+      total: d.history.length,
+      pct: Math.round(d.present / Math.max(d.history.length, 1) * 100),
+      streak: currentStreak(d.history),
+      history: d.history
+    }))
+    .filter(p => p.name !== 'Gast')
+    .sort((a, b) => b.pct - a.pct || b.present - a.present);
+
+  // ── Table ─────────────────────────────────────────────
+  document.getElementById('attendBody').innerHTML = players.map(p => {
+    const fillClass = p.pct >= 75 ? 'high' : p.pct >= 40 ? 'mid' : 'low';
+    const streakHtml = p.streak >= 2
+      ? `<span class="streak-badge streak-fire">🔥 ${p.streak}</span>`
+      : `<span class="streak-badge streak-none">${p.streak}</span>`;
+    return `<tr>
+      <td style="font-weight:600">${p.name}</td>
+      <td>${p.present}/${p.total}</td>
+      <td><div class="attend-pct-bar"><div class="attend-pct-fill ${fillClass}" style="width:${p.pct}%"></div></div></td>
+      <td class="pct-label" style="color:${fillClass==='high'?'#2ecc71':fillClass==='mid'?'#f39c12':'#e74c3c'}">${p.pct}%</td>
+      <td>${streakHtml}</td>
+    </tr>`;
+  }).join('');
+
+  // ── Bar Chart ─────────────────────────────────────────
+  destroyChart('attend');
+  charts.attend = new Chart(document.getElementById('chartAttend'), {
+    type: 'bar',
+    data: {
+      labels: players.map(p => p.name),
+      datasets: [{
+        label: 'Anwesenheit %',
+        data: players.map(p => p.pct),
+        backgroundColor: players.map(p =>
+          p.pct >= 75 ? '#2ecc7188' : p.pct >= 40 ? '#f39c1288' : '#e74c3c88'),
+        borderColor: players.map(p =>
+          p.pct >= 75 ? '#2ecc71' : p.pct >= 40 ? '#f39c12' : '#e74c3c'),
+        borderWidth: 2, borderRadius: 6
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: false } },
+      scales: {
+        y: { beginAtZero: true, max: 100, ticks: { callback: v => v + '%' } }
+      }
+    }
+  });
+
+  // ── Heatmap ───────────────────────────────────────────
+  const sessionDates = sessions.map(s => s.date);
+  const heatTable = document.getElementById('heatmapTable');
+  // Header row
+  const headerHtml = `<tr>
+    <th class="pname">Spieler</th>
+    ${sessionDates.map(d => `<th style="text-align:center">${d}</th>`).join('')}
+    <th style="text-align:center;color:var(--accent2)">Total</th>
+  </tr>`;
+  // Data rows
+  const rowsHtml = players.map(p => {
+    const cells = p.history.map(h =>
+      `<td><div class="hm-cell ${h.present ? 'hm-yes' : 'hm-no'}">${h.present ? '✓' : '✗'}</div></td>`
+    ).join('');
+    return `<tr>
+      <td class="pname">${p.name}</td>
+      ${cells}
+      <td style="text-align:center;font-weight:800;color:var(--accent2)">${p.present}</td>
+    </tr>`;
+  }).join('');
+  heatTable.innerHTML = headerHtml + rowsHtml;
+}
+
+// ═══════════════════════════════════════════════════════
+// PUMPEN BREAKDOWN
+// ═══════════════════════════════════════════════════════
+function renderPumpen() {
+  // For each player: sum Pumpe counts across sessions where they were present
+  const pumpenMap = {}; // name -> { total, sessionsPresent }
+
+  sessions.forEach(s => {
+    if (!s.kegel) return;
+    // Build presence map for this session
+    const presence = {};
+    s.zusammenfassung.forEach(p => { presence[p.name] = p.anwesend; });
+
+    s.kegel.players.forEach(p => {
+      const pumpen = p.counts['Pumpe'] || 0;
+      const wasPresent = presence[p.name] !== false; // default present if not in summary
+      if (!pumpenMap[p.name]) pumpenMap[p.name] = { total: 0, sessionsPresent: 0 };
+      if (wasPresent) {
+        pumpenMap[p.name].total += pumpen;
+        pumpenMap[p.name].sessionsPresent++;
+      }
+    });
+  });
+
+  const players = Object.entries(pumpenMap)
+    .filter(([name]) => name !== 'Gast')
+    .map(([name, d]) => ({
+      name,
+      total: d.total,
+      sessionsPresent: d.sessionsPresent,
+      avg: d.sessionsPresent > 0 ? Math.round((d.total / d.sessionsPresent) * 10) / 10 : 0
+    }))
+    .sort((a, b) => b.avg - a.avg);
+
+  const maxAvg = players[0]?.avg || 1;
+
+  // ── Table ─────────────────────────────────────────────
+  document.getElementById('pumpenBody').innerHTML = players.map((p, i) => {
+    const barW = Math.round(p.avg / maxAvg * 100);
+    const rankEmoji = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '';
+    const color = i === 0 ? '#e74c3c' : i === 1 ? '#e67e22' : i === 2 ? '#f39c12' : '#3498db';
+    return `<tr>
+      <td style="font-weight:600">${rankEmoji} ${p.name}</td>
+      <td style="text-align:center">${p.total}</td>
+      <td style="text-align:center">${p.sessionsPresent}</td>
+      <td style="font-weight:800;color:${color}">${p.avg}</td>
+      <td style="min-width:80px"><div class="attend-pct-bar"><div class="attend-pct-fill" style="width:${barW}%;background:${color}"></div></div></td>
+    </tr>`;
+  }).join('');
+
+  // ── Chart ─────────────────────────────────────────────
+  destroyChart('pumpen');
+  const barColors = players.map((_, i) =>
+    i === 0 ? '#e74c3c' : i === 1 ? '#e67e22' : i === 2 ? '#f39c12' : '#3498db88'
+  );
+  charts.pumpen = new Chart(document.getElementById('chartPumpen'), {
+    type: 'bar',
+    data: {
+      labels: players.map(p => p.name),
+      datasets: [
+        {
+          label: 'Ø Pumpen / Abend',
+          data: players.map(p => p.avg),
+          backgroundColor: barColors.map(c => c + (c.length === 7 ? '99' : '')),
+          borderColor: barColors.map(c => c.length > 7 ? c.slice(0,7) : c),
+          borderWidth: 2, borderRadius: 6, yAxisID: 'y'
+        },
+        {
+          label: 'Pumpen gesamt',
+          data: players.map(p => p.total),
+          type: 'line',
+          borderColor: '#9b59b6',
+          backgroundColor: 'transparent',
+          pointBackgroundColor: '#9b59b6',
+          pointRadius: 4,
+          tension: 0.3,
+          yAxisID: 'y2'
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      interaction: { mode: 'index' },
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } },
+      scales: {
+        y:  { beginAtZero: true, position: 'left',  title: { display: true, text: 'Ø pro Abend', font: { size: 11 } } },
+        y2: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Gesamt', font: { size: 11 } } }
+      }
+    }
+  });
 }
 
 // ═══════════════════════════════════════════════════════
@@ -869,6 +1135,7 @@ let quizPlayers = [];      // names of participating players
 let quizScores = {};       // { name: points }
 let quizRoundAnswers = {}; // { name: chosenAnswer } for current question
 let quizPlayerIndex = 0;   // which player is currently answering
+let quizRoundOrder = [];   // shuffled player order for current question
 let quizState = 'select';  // 'select' | 'pass' | 'question' | 'reveal' | 'final'
 
 const AVATAR_COLORS = ['#e74c3c','#3498db','#2ecc71','#9b59b6','#f39c12','#1abc9c','#e67e22','#e91e63'];
@@ -998,7 +1265,83 @@ function generateQuizQuestions() {
     answers:shuffle([mp.name,...pick(players.filter(n=>n!==mp.name),3)]),
     explain:`${mp.name} war bei ${mp.present} von ${sessions.length} Spieltagen dabei.` });
 
-  return shuffle(qs).slice(0,10);
+  // ── Estimate questions ───────────────────────────────
+  const eqs = [];
+
+  // Estimate: Pumpen total of a random player
+  sessions.forEach(s => { /* warm up pumpenMap */ });
+  const pumpenMap = {};
+  sessions.forEach(s => {
+    if (!s.kegel) return;
+    const presence = {};
+    s.zusammenfassung.forEach(p => { presence[p.name] = p.anwesend; });
+    s.kegel.players.forEach(p => {
+      if (!pumpenMap[p.name]) pumpenMap[p.name] = 0;
+      if (presence[p.name] !== false) pumpenMap[p.name] += (p.counts['Pumpe'] || 0);
+    });
+  });
+  const pumpenEntries = Object.entries(pumpenMap).filter(([n]) => n !== 'Gast' && pumpenMap[n] > 0);
+  if (pumpenEntries.length > 0) {
+    const [pn, ptotal] = pumpenEntries[Math.floor(Math.random() * pumpenEntries.length)];
+    eqs.push({ type:'estimate', unit:'Pumpen', correct: ptotal,
+      q: `Wie viele Pumpen hat ${pn} insgesamt geworfen? (nur bei anwesenden Spieltagen)`,
+      explain: `${pn} hat insgesamt ${ptotal} Pumpen geworfen.` });
+  }
+
+  // Estimate: Total Pumpen all players
+  const totalPumpen = Object.values(pumpenMap).reduce((s,v)=>s+v,0);
+  if (totalPumpen > 0) {
+    eqs.push({ type:'estimate', unit:'Pumpen', correct: totalPumpen,
+      q: `Wie viele Pumpen wurden insgesamt über alle Spieltage geworfen?`,
+      explain: `Insgesamt wurden ${totalPumpen} Pumpen geworfen.` });
+  }
+
+  // Estimate: Gesamtstrafen eines Spielers (gerundet auf ganze Euro)
+  if (sorted.length > 0) {
+    const rp = sorted[Math.floor(Math.random() * Math.min(sorted.length, 5))];
+    const corrEur = Math.round(rp.gesamt);
+    eqs.push({ type:'estimate', unit:'€', correct: corrEur,
+      q: `Wie viel Euro hat ${rp.name} insgesamt an Strafen gezahlt? (auf ganze Euro runden)`,
+      explain: `${rp.name} kassierte insgesamt ${fmtEur(rp.gesamt)} an Strafen.` });
+  }
+
+  // Estimate: Gesamtstrafen aller Spieler
+  if (grandTotal > 0) {
+    eqs.push({ type:'estimate', unit:'€', correct: Math.round(grandTotal),
+      q: `Wie viel Euro wurden insgesamt an Strafen kassiert? (auf ganze Euro runden)`,
+      explain: `Der Gesamtbetrag aller Strafen beträgt ${fmtEur(grandTotal)}.` });
+  }
+
+  // Estimate: Anwesenheitsquote eines Spielers
+  if (sorted.length > 0) {
+    const rp2 = sorted[Math.floor(Math.random() * sorted.length)];
+    const pctVal = Math.round(rp2.present / Math.max(sessions.length,1) * 100);
+    eqs.push({ type:'estimate', unit:'%', correct: pctVal,
+      q: `Wie viel Prozent aller Spieltage war ${rp2.name} anwesend?`,
+      explain: `${rp2.name} war bei ${rp2.present} von ${sessions.length} Spieltagen dabei – das sind ${pctVal}%.` });
+  }
+
+  // Estimate: Häufigkeit eines Verstoßes (count)
+  const ve2 = Object.entries(vioTotals).filter(([,v])=>v.count>=3);
+  if (ve2.length > 0) {
+    const [vn2, vd2] = ve2[Math.floor(Math.random() * ve2.length)];
+    eqs.push({ type:'estimate', unit:'×', correct: vd2.count,
+      q: `Wie oft wurde der Verstoß "${vn2}" über alle Spieltage insgesamt begangen?`,
+      explain: `"${vn2}" wurde insgesamt ${vd2.count}× begangen.` });
+  }
+
+  // Estimate: Teuerster Spieltag (€, gerundet)
+  if (sessionTotals.length > 1) {
+    const wd = [...sessionTotals].sort((a,b)=>b.total-a.total)[0];
+    eqs.push({ type:'estimate', unit:'€', correct: Math.round(wd.total),
+      q: `Wie viel Euro wurden am teuersten Spieltag (${wd.date}) insgesamt an Strafen gesammelt? (auf ganze Euro runden)`,
+      explain: `Am ${wd.date} wurden ${fmtEur(wd.total)} Strafen kassiert.` });
+  }
+
+  // Mix in ~3 estimate questions
+  const chosenEstimates = shuffle(eqs).slice(0, 3);
+  const allQs = shuffle([...qs, ...chosenEstimates]);
+  return allQs.slice(0, 12);
 }
 
 // ── UI helpers ───────────────────────────────────────
@@ -1088,14 +1431,20 @@ function confirmPlayers() {
 function startNextPlayerTurn() {
   quizRoundAnswers = {};
   quizPlayerIndex = 0;
+  quizRoundOrder = shuffle(quizPlayers);
   showPassScreen();
 }
 
 function showPassScreen() {
-  const name = quizPlayers[quizPlayerIndex];
+  const name = quizRoundOrder[quizPlayerIndex];
   const q = quizQuestions[quizIndex];
   const pct = Math.round((quizIndex / quizQuestions.length) * 100);
   const box = document.getElementById('quizBox');
+  const remaining = quizRoundOrder.slice(quizPlayerIndex + 1);
+  const nextHint = remaining.length > 0
+    ? `<div style="margin-top:14px;font-size:0.8rem;color:var(--muted)">Danach noch: ${remaining.join(' → ')}</div>`
+    : `<div style="margin-top:14px;font-size:0.8rem;color:var(--muted)">Du bist der letzte diese Runde!</div>`;
+
   box.innerHTML = renderHeader(`Frage ${quizIndex+1} von ${quizQuestions.length}`, `Jetzt dran: ${name}`, pct)
     + renderScoreStrip()
     + `<div class="qbody">
@@ -1104,36 +1453,62 @@ function showPassScreen() {
           <h2>${name}, du bist dran!</h2>
           <p>Alle anderen schauen weg 👀<br>Drücke auf „Los" wenn du bereit bist.</p>
           <button class="qnext-btn" onclick="showCurrentPlayerQuestion()" style="max-width:220px;margin:0 auto">Los geht's →</button>
+          ${nextHint}
         </div>
       </div>`;
 }
 
 function showCurrentPlayerQuestion() {
-  const name = quizPlayers[quizPlayerIndex];
+  const name = quizRoundOrder[quizPlayerIndex];
   const q = quizQuestions[quizIndex];
   const pct = Math.round((quizIndex / quizQuestions.length) * 100);
   const box = document.getElementById('quizBox');
-  let selectedIdx = null;
+  window._currentAnswer = null;
+
+  const isEstimate = q.type === 'estimate';
+
+  const inputHtml = isEstimate
+    ? `<div style="margin-bottom:6px;font-size:0.82rem;color:var(--muted)">Tippe deine Schätzung ein – wer am nächsten dran ist gewinnt den Punkt!</div>
+       <div style="display:flex;gap:10px;align-items:center">
+         <input type="number" id="estimateInput" placeholder="Deine Schätzung…"
+           style="flex:1;padding:13px 16px;border:2px solid var(--border);border-radius:10px;font-size:1.05rem;font-weight:600;outline:none"
+           oninput="onEstimateInput()" onkeydown="if(event.key==='Enter')lockAnswer()">
+         <span style="font-size:1rem;color:var(--muted);font-weight:600">${q.unit}</span>
+       </div>`
+    : `<div class="qanswers" id="qans">
+        ${q.answers.map((a,i)=>`
+          <button class="qanswer" id="qa${i}" onclick="selectAnswer(${i})">
+            <div class="aletter">${'ABCD'[i]}</div>${a}
+          </button>`).join('')}
+      </div>`;
+
+  const typeBadge = isEstimate
+    ? `<span style="font-size:0.72rem;font-weight:700;background:#fff3cd;color:#856404;padding:2px 8px;border-radius:10px;margin-left:8px">✏️ Schätzfrage</span>`
+    : `<span style="font-size:0.72rem;font-weight:700;background:#e8f4fd;color:#1a6fa5;padding:2px 8px;border-radius:10px;margin-left:8px">🔘 Multiple Choice</span>`;
 
   box.innerHTML = renderHeader(`Frage ${quizIndex+1} von ${quizQuestions.length}`, name, pct)
     + renderScoreStrip()
     + `<div class="qbody">
-        <div class="qnum">Deine Antwort, ${name}</div>
+        <div class="qnum">Deine Antwort, ${name} ${typeBadge}</div>
         <div class="qtext">${q.q}</div>
-        <div class="qanswers" id="qans">
-          ${q.answers.map((a,i)=>`
-            <button class="qanswer" id="qa${i}" onclick="selectAnswer(${i})">
-              <div class="aletter">${'ABCD'[i]}</div>${a}
-            </button>`).join('')}
-        </div>
-        <button class="qlock-btn" id="lockBtn" onclick="lockAnswer()" style="display:none">Antwort sperren 🔒</button>
+        ${inputHtml}
+        <button class="qlock-btn" id="lockBtn" onclick="lockAnswer()" ${isEstimate?'':'style="display:none"'}>
+          Antwort sperren 🔒
+        </button>
       </div>`;
 
-  window._currentAnswer = null;
+  if (isEstimate) {
+    setTimeout(() => { const el = document.getElementById('estimateInput'); if(el) el.focus(); }, 50);
+  }
+}
+
+function onEstimateInput() {
+  const val = document.getElementById('estimateInput').value.trim();
+  const btn = document.getElementById('lockBtn');
+  btn.disabled = val === '' || isNaN(parseFloat(val));
 }
 
 function selectAnswer(idx) {
-  // Deselect all
   document.querySelectorAll('.qanswer').forEach((b,i) => {
     b.classList.toggle('chosen', i === idx);
   });
@@ -1142,13 +1517,20 @@ function selectAnswer(idx) {
 }
 
 function lockAnswer() {
-  if (window._currentAnswer === null) return;
-  const name = quizPlayers[quizPlayerIndex];
+  const name = quizRoundOrder[quizPlayerIndex];
   const q = quizQuestions[quizIndex];
-  quizRoundAnswers[name] = q.answers[window._currentAnswer];
+
+  if (q.type === 'estimate') {
+    const val = parseFloat(document.getElementById('estimateInput')?.value);
+    if (isNaN(val)) return;
+    quizRoundAnswers[name] = val;
+  } else {
+    if (window._currentAnswer === null) return;
+    quizRoundAnswers[name] = q.answers[window._currentAnswer];
+  }
 
   quizPlayerIndex++;
-  if (quizPlayerIndex < quizPlayers.length) {
+  if (quizPlayerIndex < quizRoundOrder.length) {
     showPassScreen();
   } else {
     showReveal();
@@ -1159,36 +1541,65 @@ function showReveal() {
   const q = quizQuestions[quizIndex];
   const pct = Math.round(((quizIndex+1) / quizQuestions.length) * 100);
   const box = document.getElementById('quizBox');
-
-  // Score this round
-  const winners = [];
-  quizPlayers.forEach(name => {
-    const ans = quizRoundAnswers[name];
-    if (ans === q.correct) { quizScores[name]++; winners.push(name); }
-  });
-
-  const rowsHtml = quizPlayers.map(name => {
-    const ans = quizRoundAnswers[name] || '–';
-    const ok = ans === q.correct;
-    return `<div class="reveal-answer-row ${ok?'correct-pick':'wrong-pick'}">
-      <div class="reveal-icon">${ok?'✅':'❌'}</div>
-      <div class="reveal-player-name">${name}</div>
-      <div class="reveal-answer-text">${ans}</div>
-      ${ok ? '<div class="reveal-pts">+1 Punkt</div>' : ''}
-    </div>`;
-  }).join('');
-
+  const isEstimate = q.type === 'estimate';
   const isLast = quizIndex + 1 >= quizQuestions.length;
+
+  let rowsHtml = '';
+  let correctLabel = '';
+
+  if (isEstimate) {
+    // Find closest player(s)
+    const correct = q.correct;
+    const guesses = quizPlayers.map(name => ({
+      name,
+      val: typeof quizRoundAnswers[name] === 'number' ? quizRoundAnswers[name] : NaN,
+      diff: Math.abs((typeof quizRoundAnswers[name] === 'number' ? quizRoundAnswers[name] : Infinity) - correct)
+    }));
+    const minDiff = Math.min(...guesses.map(g => g.diff));
+    // Award point to closest (ties → everyone at minDiff gets a point)
+    const winners = guesses.filter(g => g.diff === minDiff);
+    winners.forEach(g => { quizScores[g.name]++; });
+
+    // Sort by closeness for display
+    guesses.sort((a, b) => a.diff - b.diff);
+    rowsHtml = guesses.map((g, i) => {
+      const isWinner = g.diff === minDiff;
+      const diffStr = isNaN(g.val) ? '–' : (g.diff === 0 ? 'Genau richtig! 🎯' : `Daneben um ${g.diff} ${q.unit}`);
+      return `<div class="reveal-answer-row ${isWinner ? 'correct-pick' : 'wrong-pick'}">
+        <div class="reveal-icon">${isWinner ? '🎯' : i === 1 ? '🥈' : '❌'}</div>
+        <div class="reveal-player-name">${g.name}</div>
+        <div class="reveal-answer-text">${isNaN(g.val) ? '–' : g.val + ' ' + q.unit} <span style="font-size:0.8rem;color:var(--muted)">${diffStr}</span></div>
+        ${isWinner ? '<div class="reveal-pts">+1 Punkt</div>' : ''}
+      </div>`;
+    }).join('');
+    correctLabel = `${correct} ${q.unit}`;
+  } else {
+    // Multiple choice: exact match
+    quizPlayers.forEach(name => {
+      if (quizRoundAnswers[name] === q.correct) quizScores[name]++;
+    });
+    rowsHtml = quizPlayers.map(name => {
+      const ans = quizRoundAnswers[name] || '–';
+      const ok = ans === q.correct;
+      return `<div class="reveal-answer-row ${ok?'correct-pick':'wrong-pick'}">
+        <div class="reveal-icon">${ok?'✅':'❌'}</div>
+        <div class="reveal-player-name">${name}</div>
+        <div class="reveal-answer-text">${ans}</div>
+        ${ok ? '<div class="reveal-pts">+1 Punkt</div>' : ''}
+      </div>`;
+    }).join('');
+    correctLabel = q.correct;
+  }
 
   box.innerHTML = renderHeader(`Auflösung – Frage ${quizIndex+1}`, '', pct)
     + renderScoreStrip()
     + `<div class="qbody">
         <div class="correct-box">
-          <div class="label">✓ Richtige Antwort</div>
-          <div class="answer">${q.correct}</div>
+          <div class="label">${isEstimate ? '🎯 Gesuchte Antwort' : '✓ Richtige Antwort'}</div>
+          <div class="answer">${correctLabel}</div>
         </div>
         <div class="reveal-section">
-          <h3>Wer hatte Recht?</h3>
+          <h3>${isEstimate ? 'Wer war am nächsten?' : 'Wer hatte Recht?'}</h3>
           ${rowsHtml}
         </div>
         <div class="explain-box">${q.explain}</div>
